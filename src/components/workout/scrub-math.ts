@@ -19,11 +19,6 @@ export function maxFor(kind: ScrubKind, unit: WeightUnit): number {
   return unit === "KG" ? 300 : 660;
 }
 
-/** Every how many notches the ruler draws a long tick: 5 kg, 10 lb, 5 reps. */
-export function majorEvery(kind: ScrubKind): number {
-  return kind === "reps" ? 5 : 10;
-}
-
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const EPS = 1e-9;
 
@@ -42,6 +37,29 @@ export function stepFrom(value: number, steps: number, step: number, max: number
       ? Math.ceil(q) + steps - 1
       : Math.floor(q) + steps + 1;
   return round2(Math.min(max, Math.max(0, notch * step)));
+}
+
+/**
+ * How far `value` can be dialled, in notches: down to 0 (as a negative) and
+ * up to max. An off-grid value's first notch either way only reaches the grid.
+ */
+export function notchRange(value: number, step: number, max: number): [number, number] {
+  const q = value / step;
+  const top = Math.round(max / step);
+  if (Math.abs(q - Math.round(q)) < EPS) return [0 - Math.round(q), top - Math.round(q)];
+  return [-(Math.floor(q) + 1), top - Math.ceil(q) + 1];
+}
+
+/** The value `k` notches from `value` — what the wheel shows around it — or null past an end. */
+export function neighbour(
+  value: number,
+  k: number,
+  step: number,
+  max: number,
+): number | null {
+  if (k === 0) return value;
+  const [lo, hi] = notchRange(value, step, max);
+  return k < lo || k > hi ? null : stepFrom(value, k, step, max);
 }
 
 /** Every value in the list: the grid from 0 to max, plus `value` if it's off it. */

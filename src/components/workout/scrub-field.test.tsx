@@ -29,8 +29,8 @@ beforeAll(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-/** A pointer event at `x` (and `y`), stamped at `t` ms. */
-function ptr(el: Element, type: string, x: number, t: number, y = 20) {
+/** A pointer event at height `y` (and `x`), stamped at `t` ms. */
+function ptr(el: Element, type: string, y: number, t: number, x = 50) {
   const e = new PointerEvent(type, {
     bubbles: true,
     cancelable: true,
@@ -48,9 +48,9 @@ function setup(props: Partial<React.ComponentProps<typeof ScrubField>> = {}) {
 }
 
 describe("ScrubField", () => {
-  it("shows the value, and says what it is", () => {
+  it("shows the value with its neighbours either side, and says what it is", () => {
     const { box } = setup();
-    expect(box).toHaveTextContent("60");
+    expect(box).toHaveTextContent(/^5959\.56060\.561$/); // a little wheel: 59 … 61
     expect(box).toHaveAttribute("aria-valuetext", "60 kg");
   });
 
@@ -68,14 +68,14 @@ describe("ScrubField", () => {
     expect(screen.queryByRole("listbox")).toBeNull();
   });
 
-  it("swiping right dials up 0.5 kg a notch — saved once, at the end", () => {
+  it("swiping up dials up 0.5 kg a notch — saved once, at the end", () => {
     const { box, onPick } = setup();
     ptr(box, "pointerdown", 100, 0);
-    ptr(box, "pointermove", 110, 20); // past the slop: a swipe
-    ptr(box, "pointermove", 145, 200); // 45px = 5 notches
-    expect(box).toHaveTextContent("62.5");
+    ptr(box, "pointermove", 90, 20); // past the slop: a swipe
+    ptr(box, "pointermove", 30, 200); // 70px = 5 notches of 14px
+    expect(box).toHaveAttribute("aria-valuenow", "62.5");
     expect(onPick).not.toHaveBeenCalled();
-    ptr(box, "pointerup", 145, 400); // held still, so no glide
+    ptr(box, "pointerup", 30, 400); // held still, so no glide
     expect(onPick).toHaveBeenCalledTimes(1);
     expect(onPick).toHaveBeenCalledWith(62.5);
     expect(screen.queryByRole("listbox")).toBeNull(); // a swipe isn't a tap
@@ -94,33 +94,34 @@ describe("ScrubField", () => {
     const { box, onPick } = setup({ value: 100 });
     const t0 = performance.now();
     ptr(box, "pointerdown", 200, t0);
-    ptr(box, "pointermove", 210, t0 + 2);
-    ptr(box, "pointermove", 290, t0 + 4); // ~40 px/ms — far past any real thumb
-    ptr(box, "pointerup", 290, t0 + 5);
+    ptr(box, "pointermove", 190, t0 + 2);
+    ptr(box, "pointermove", 110, t0 + 4); // ~40 px/ms upward — far past any real thumb
+    ptr(box, "pointerup", 110, t0 + 5);
     expect(onPick).not.toHaveBeenCalled(); // still gliding
     act(() => vi.advanceTimersByTime(3000));
     expect(onPick).toHaveBeenCalledTimes(1);
     const landed = onPick.mock.calls[0][0] as number;
-    // 90px dragged = 10 notches (5 kg), plus at most ~28 notches (14 kg) of glide.
-    expect(landed).toBeGreaterThan(105);
-    expect(landed).toBeLessThanOrEqual(120);
+    // 90px dragged = 6 notches (3 kg), plus at most ~18 notches (9 kg) of glide.
+    expect(landed).toBeGreaterThan(104);
+    expect(landed).toBeLessThanOrEqual(113);
   });
 
-  it("swiping left dials down, and stops at 0", () => {
+  it("swiping down dials down, and stops at 0", () => {
     const { box, onPick } = setup({ value: 1 });
-    ptr(box, "pointerdown", 300, 0);
-    ptr(box, "pointermove", 290, 20);
-    ptr(box, "pointermove", 100, 300);
-    ptr(box, "pointerup", 100, 500);
+    ptr(box, "pointerdown", 100, 0);
+    ptr(box, "pointermove", 110, 20);
+    ptr(box, "pointermove", 300, 300);
+    ptr(box, "pointerup", 300, 500);
     expect(onPick).toHaveBeenCalledWith(0);
   });
 
-  it("leaves a mostly-vertical drag to the page", () => {
+  it("a mostly-sideways drag neither dials nor counts as a tap", () => {
     const { box, onPick } = setup();
-    ptr(box, "pointerdown", 100, 0, 20);
-    ptr(box, "pointermove", 104, 20, 60);
-    ptr(box, "pointermove", 60, 40, 90);
-    ptr(box, "pointerup", 60, 60, 90);
+    ptr(box, "pointerdown", 20, 0, 100);
+    ptr(box, "pointermove", 24, 20, 140);
+    ptr(box, "pointermove", 10, 40, 60);
+    ptr(box, "pointerup", 10, 60, 60);
+    expect(box).toHaveAttribute("aria-valuenow", "60");
     expect(onPick).not.toHaveBeenCalled();
     expect(screen.queryByRole("listbox")).toBeNull();
   });
@@ -131,7 +132,7 @@ describe("ScrubField", () => {
     fireEvent.keyDown(box, { key: "ArrowUp" });
     fireEvent.keyDown(box, { key: "ArrowUp" });
     fireEvent.keyDown(box, { key: "ArrowRight" });
-    expect(box).toHaveTextContent("61.5");
+    expect(box).toHaveAttribute("aria-valuenow", "61.5");
     expect(onPick).not.toHaveBeenCalled();
     act(() => vi.advanceTimersByTime(600));
     expect(onPick).toHaveBeenCalledTimes(1);
@@ -140,11 +141,11 @@ describe("ScrubField", () => {
 
   it("reps: a notch is one rep, and an empty set shows its target", () => {
     const { box, onPick } = setup({ kind: "reps", value: 0, placeholder: "8-12" });
-    expect(box).toHaveTextContent("8-12");
+    expect(box).toHaveTextContent(/^8-12$/); // the target alone, no wheel around it
     ptr(box, "pointerdown", 100, 0);
-    ptr(box, "pointermove", 110, 20);
-    ptr(box, "pointermove", 148, 200); // 48px = 3 notches of 16px
-    ptr(box, "pointerup", 148, 400);
+    ptr(box, "pointermove", 90, 20);
+    ptr(box, "pointermove", 52, 200); // 48px up = 3 notches of 16px
+    ptr(box, "pointerup", 52, 400);
     expect(onPick).toHaveBeenCalledWith(3);
   });
 

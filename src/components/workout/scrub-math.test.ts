@@ -5,6 +5,8 @@ import {
   listValues,
   matchTypeahead,
   maxFor,
+  neighbour,
+  notchRange,
   stepFor,
   stepFrom,
   targetStart,
@@ -42,6 +44,31 @@ describe("stepFrom", () => {
   });
   it("doesn't accumulate float noise", () => {
     expect(stepFrom(0.1, 3, 0.5, 300)).toBe(1.5);
+  });
+});
+
+describe("notchRange / neighbour", () => {
+  it("counts the notches to 0 and to the top", () => {
+    expect(notchRange(60, 0.5, 300)).toEqual([-120, 480]);
+    expect(notchRange(0, 1, 100)).toEqual([0, 100]);
+    // Off the grid, the first notch either way only reaches it.
+    expect(notchRange(33.75, 0.5, 300)).toEqual([-68, 533]);
+    expect(stepFrom(33.75, -68, 0.5, 300)).toBe(0);
+    expect(stepFrom(33.75, 533, 0.5, 300)).toBe(300);
+    expect(stepFrom(33.75, 532, 0.5, 300)).toBe(299.5);
+  });
+  it("gives the wheel's numbers either side, and nothing past an end", () => {
+    expect([-2, -1, 0, 1, 2].map((k) => neighbour(60, k, 0.5, 300))).toEqual([
+      59, 59.5, 60, 60.5, 61,
+    ]);
+    expect([-2, -1, 0, 1, 2].map((k) => neighbour(0.5, k, 0.5, 300))).toEqual([
+      null,
+      0,
+      0.5,
+      1,
+      1.5,
+    ]);
+    expect(neighbour(100, 1, 1, 100)).toBeNull();
   });
 });
 

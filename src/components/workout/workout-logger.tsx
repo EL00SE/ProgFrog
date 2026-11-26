@@ -690,8 +690,8 @@ export function WorkoutLogger({
 
       {exercises.length > 0 && (
         <p className="text-muted-foreground px-1 text-xs">
-          Swipe a weight or reps box right to go up, left to go down, or tap it to pick.
-          Tap a set number to tag it — <b>W</b> warm-up (not counted) · <b>D</b> drop ·{" "}
+          Swipe a weight or reps box up or down to dial it, or tap it to pick. Tap a set
+          number to tag it — <b>W</b> warm-up (not counted) · <b>D</b> drop ·{" "}
           <b>{TO_FAILURE_MARK}</b> to failure.
         </p>
       )}

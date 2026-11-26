@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { flushSync } from "react-dom";
 
 import { tick } from "@/lib/haptics";
 import { type WeightUnit } from "@/lib/training";
@@ -9,23 +10,30 @@ import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover"
 import {
   fmt,
   listValues,
-  majorEvery,
   matchTypeahead,
   maxFor,
+  neighbour,
+  notchRange,
   type ScrubKind,
   stepFor,
   stepFrom,
   targetStart,
 } from "@/components/workout/scrub-math";
 
-/** Finger travel per notch. Reps get more room — they move in bigger units. */
-const PX_PER_STEP: Record<ScrubKind, number> = { weight: 9, reps: 16 };
-/** Movement before a press counts as a swipe (sideways) or a page scroll. */
+/**
+ * Finger travel per notch — and the gap between the numbers on the wheel, so
+ * they roll 1:1 under the finger. Reps get a little more room.
+ */
+const ROW: Record<ScrubKind, number> = { weight: 14, reps: 16 };
+/** The wheel shows the value and this many neighbours above and below it. */
+const REACH = 2;
+const SLOTS = Array.from({ length: REACH * 2 + 1 }, (_, i) => i - REACH);
+/** Movement before a press counts as a swipe rather than a tap. */
 const SLOP = 6;
 /**
  * Momentum decay per ms once a flick is let go. A glide carries ~100× the
- * release speed in px — so the fastest flick (MAX_FLICK) runs ~28 notches
- * (14 kg); a normal one a handful. Bigger jumps are what the list is for.
+ * release speed in px — so the fastest flick (MAX_FLICK) runs ~18 notches
+ * (9 kg); a normal one a handful. Bigger jumps are what the list is for.
  */
 const FRICTION = 0.99;
 const MAX_FLICK = 2.5;
@@ -35,6 +43,9 @@ const MIN_FLICK = 0.3;
 const KEY_COMMIT_MS = 500;
 /** Ticks closer together than this are dropped — a fast glide would buzz. */
 const TICK_GAP_MS = 35;
+const EASE = "180ms cubic-bezier(0.2, 0, 0, 1)";
+/** The gesture clock (shared with rAF timestamps). Only ever read from handlers. */
+const clock = () => performance.now();
 
 const KEY_STEPS: Record<string, number> = {
   ArrowUp: 1,
@@ -45,15 +56,29 @@ const KEY_STEPS: Record<string, number> = {
   PageDown: -10,
 };
 
+/**
+ * A number on the wheel `d` rows from the middle (negative is above): further
+ * out it sits lower or higher, smaller and fainter, like a picker drum.
+ */
+function slotStyle(d: number, row: number) {
+  const far = Math.min(Math.abs(d), 1.5);
+  return {
+    transform: `translateY(calc(${d * row}px - 50%)) scale(${1 - 0.3 * far})`,
+    opacity: String(Math.max(0, 1 - 0.68 * Math.abs(d))),
+  };
+}
+
 type Gesture = {
   id: number;
   x0: number;
   y0: number;
-  mode: "pending" | "scrub" | "scroll";
-  /** The value, and the ruler position in notches, when the press began. */
+  /** "sideways": a drag across the box — it doesn't dial, and isn't a tap. */
+  mode: "pending" | "scrub" | "sideways";
+  /** The value when the press began, and how many notches it can go down / up. */
   base: number;
-  u0: number;
-  lastX: number;
+  lo: number;
+  hi: number;
+  lastY: number;
   lastT: number;
   /** Smoothed finger speed, px/ms. */
   v: number;
@@ -63,15 +88,15 @@ type Gesture = {
 };
 
 /**
- * The weight / reps box. Swipe it sideways to dial the number a notch at a
- * time (0.5 kg, 1 lb or 1 rep) — the ruler along its bottom slides under the
- * finger like a dial, each notch ticks, and a flick glides on. Tap it for a
- * dropdown of every value, opened at the current one.
+ * The weight / reps box: a little scroll wheel. Swipe it up or down to roll
+ * the number a notch at a time (0.5 kg, 1 lb or 1 rep) — the numbers either
+ * side follow the finger, each notch ticks, and a flick glides on. Tap it for
+ * a dropdown of every value, opened at the current one.
  *
- * Like a slider, dragging right turns the value up and left turns it down; the
- * ruler moves with the finger. Up/down is left to the page, which scrolls as
- * normal (`touch-action: pan-y`). The new value is saved once, when the
- * gesture ends — not on every notch.
+ * Swipe up and the value goes up: bigger numbers wait below, as in the
+ * dropdown. The box keeps every drag that starts on it (`touch-action:
+ * none`), so the page scrolls from anywhere but the boxes. The new value is
+ * saved once, when the gesture ends — not on every notch.
  */
 export function ScrubField({
   kind,
@@ -92,10 +117,10 @@ export function ScrubField({
 }) {
   const step = stepFor(kind, unit);
   const max = maxFor(kind, unit);
-  const px = PX_PER_STEP[kind];
+  const row = ROW[kind];
 
   const boxRef = React.useRef<HTMLDivElement>(null);
-  const rulerRef = React.useRef<HTMLDivElement>(null);
+  const slotsRef = React.useRef<(HTMLSpanElement | null)[]>([]);
   const [openState, setOpen] = React.useState(false);
   // Never open while disabled (a finish / discard is in flight).
   const open = openState && !disabled;
@@ -119,36 +144,27 @@ export function ScrubField({
   const glide = React.useRef(0);
   const keyTimer = React.useRef(0);
   const lastTick = React.useRef(0);
-  const painted = React.useRef(false);
 
-  /** Slide the ruler so notch `u` sits under the centre mark. */
-  const paint = React.useCallback(
-    (u: number, animate = false) => {
-      const el = rulerRef.current;
+  /** Roll the wheel `frac` of a notch past the shown value (positive = up). */
+  function paint(frac: number, animate = false) {
+    SLOTS.forEach((k) => {
+      const el = slotsRef.current[k + REACH];
       if (!el) return;
-      const x = el.clientWidth / 2 - 0.5 + u * px;
-      el.style.transition = animate
-        ? "background-position 180ms cubic-bezier(0.2, 0, 0, 1)"
-        : "none";
-      el.style.backgroundPosition = `${x}px 100%, ${x}px 100%`;
-    },
-    [px],
-  );
-
-  // At rest the ruler sits on the shown value (and eases there when it changes).
-  React.useLayoutEffect(() => {
-    if (g.current?.mode === "scrub" || glide.current) return;
-    paint(shown / step, painted.current);
-    painted.current = true;
-  }, [shown, step, paint]);
+      const s = slotStyle(k - frac, row);
+      el.style.transition = animate ? `transform ${EASE}, opacity ${EASE}` : "none";
+      el.style.transform = s.transform;
+      el.style.opacity = s.opacity;
+    });
+  }
 
   function show(v: number, haptics: boolean) {
     if (v === cur.current) return;
     cur.current = v;
     liveRef.current = v;
-    setLive(v);
+    // Now, not next frame: the wheel's numbers and their positions move together.
+    flushSync(() => setLive(v));
     if (!haptics) return;
-    const now = performance.now();
+    const now = clock();
     if (now - lastTick.current > TICK_GAP_MS) {
       lastTick.current = now;
       tick();
@@ -173,29 +189,31 @@ export function ScrubField({
     stopGlide();
     g.current = null;
     setScrubbing(false);
-    paint(cur.current / step, true);
+    paint(0, true);
     finish();
   }
 
-  /** Dial to `dx` px from where the press began. Returns the value it lands on. */
-  function scrubTo(gs: Gesture, dx: number) {
-    const v = stepFrom(gs.base, Math.round(dx / px), step, max);
-    paint(Math.min(max / step, Math.max(0, gs.u0 + dx / px)));
-    show(v, true);
-    return v;
+  /**
+   * Dial to `dy` px from where the press began (up is negative). Returns true
+   * once it's pinned at 0 or the top.
+   */
+  function scrubTo(gs: Gesture, dy: number) {
+    const n = Math.min(gs.hi, Math.max(gs.lo, -dy / row));
+    const k = Math.round(n);
+    show(stepFrom(gs.base, k, step, max), true);
+    paint(n - k);
+    return n === gs.lo || n === gs.hi;
   }
 
-  function startGlide(gs: Gesture, dx: number, v: number) {
-    let last = performance.now();
+  function startGlide(gs: Gesture, dy: number, v: number) {
+    let last = clock();
     const frame = (now: number) => {
       const dt = Math.min(48, now - last);
       last = now;
-      dx += v * dt;
+      dy += v * dt;
       v *= Math.pow(FRICTION, dt);
-      const at = scrubTo(gs, dx);
-      // Finger-right (v > 0) dials up — so stop on hitting the end it's heading for.
-      const hitEnd = (at >= max && v > 0) || (at <= 0 && v < 0);
-      if (Math.abs(v) < 0.02 || hitEnd) settle();
+      const pinned = scrubTo(gs, dy);
+      if (Math.abs(v) < 0.02 || pinned) settle();
       else glide.current = requestAnimationFrame(frame);
     };
     glide.current = requestAnimationFrame(frame);
@@ -208,14 +226,16 @@ export function ScrubField({
     if (wasGliding) settle();
     const from = liveRef.current ?? (wasGliding ? cur.current : valueRef.current);
     cur.current = from;
+    const [lo, hi] = notchRange(from, step, max);
     g.current = {
       id: e.pointerId,
       x0: e.clientX,
       y0: e.clientY,
       mode: "pending",
       base: from,
-      u0: from / step,
-      lastX: e.clientX,
+      lo,
+      hi,
+      lastY: e.clientY,
       lastT: e.timeStamp,
       v: 0,
       stoppedGlide: wasGliding,
@@ -229,7 +249,7 @@ export function ScrubField({
     const dx = e.clientX - gs.x0;
     const dy = e.clientY - gs.y0;
     if (gs.mode === "pending") {
-      if (Math.abs(dx) > SLOP && Math.abs(dx) >= Math.abs(dy)) {
+      if (Math.abs(dy) > SLOP && Math.abs(dy) >= Math.abs(dx)) {
         gs.mode = "scrub";
         try {
           e.currentTarget.setPointerCapture(e.pointerId);
@@ -238,8 +258,8 @@ export function ScrubField({
         }
         setScrubbing(true);
         setOpen(false);
-      } else if (Math.abs(dy) > SLOP) {
-        gs.mode = "scroll"; // the page is scrolling — leave it be
+      } else if (Math.abs(dx) > SLOP) {
+        gs.mode = "sideways";
         return;
       } else {
         return;
@@ -247,10 +267,10 @@ export function ScrubField({
     }
     if (gs.mode !== "scrub") return;
     const dt = e.timeStamp - gs.lastT;
-    if (dt > 0) gs.v = gs.v * 0.6 + ((e.clientX - gs.lastX) / dt) * 0.4;
-    gs.lastX = e.clientX;
+    if (dt > 0) gs.v = gs.v * 0.6 + ((e.clientY - gs.lastY) / dt) * 0.4;
+    gs.lastY = e.clientY;
     gs.lastT = e.timeStamp;
-    scrubTo(gs, dx);
+    scrubTo(gs, dy);
   }
 
   function onPointerUp(e: React.PointerEvent<HTMLDivElement>) {
@@ -260,7 +280,7 @@ export function ScrubField({
       // Held still before letting go: no flick, however fast it was moving.
       const v = e.timeStamp - gs.lastT > 80 ? 0 : gs.v;
       if (Math.abs(v) > MIN_FLICK) {
-        startGlide(gs, e.clientX - gs.x0, Math.max(-MAX_FLICK, Math.min(MAX_FLICK, v)));
+        startGlide(gs, e.clientY - gs.y0, Math.max(-MAX_FLICK, Math.min(MAX_FLICK, v)));
       } else {
         settle();
       }
@@ -320,9 +340,9 @@ export function ScrubField({
 
   const unitLabel = unit.toLowerCase();
   const empty = shown === 0;
-  const text = empty && placeholder ? placeholder : fmt(shown);
+  // An empty set shows its target alone — no wheel numbers around it.
+  const target = empty && placeholder ? placeholder : null;
   const listCenter = empty ? (targetStart(placeholder) ?? 0) : shown;
-  const major = majorEvery(kind);
   const label = kind === "weight" ? `Weight (${unitLabel})` : "Reps";
 
   return (
@@ -339,8 +359,8 @@ export function ScrubField({
           aria-valuetext={
             kind === "weight"
               ? `${fmt(shown)} ${unitLabel}`
-              : empty && placeholder
-                ? `Not logged — target ${placeholder}`
+              : target
+                ? `Not logged — target ${target}`
                 : `${fmt(shown)} reps`
           }
           aria-disabled={disabled || undefined}
@@ -355,37 +375,32 @@ export function ScrubField({
           onKeyDown={onKeyDown}
           onContextMenu={(e) => e.preventDefault()}
           className={cn(
-            "group/scrub border-input dark:bg-input/30 relative flex h-11 min-w-0 cursor-pointer touch-pan-y items-center justify-center overflow-hidden rounded-md border bg-transparent outline-none select-none [-webkit-touch-callout:none]",
+            "group/scrub border-input dark:bg-input/30 relative h-11 min-w-0 cursor-pointer touch-none overflow-hidden rounded-md border bg-transparent outline-none select-none [-webkit-touch-callout:none]",
             "transition-[border-color,background-color,box-shadow] duration-150",
             "focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]",
             "data-pressed:bg-muted data-open:border-primary/60 data-scrubbing:border-primary/60 data-scrubbing:bg-primary/5",
             disabled && "pointer-events-none opacity-50",
           )}
         >
-          <span
-            className={cn(
-              "pb-1.5 text-base font-semibold tabular-nums",
-              empty && "text-muted-foreground font-normal",
-            )}
-          >
-            {text}
-          </span>
-          {/* The dial: short ticks every notch, long ones every `major`. */}
-          <div
-            ref={rulerRef}
-            aria-hidden
-            className="text-muted-foreground/45 group-data-scrubbing/scrub:text-primary/70 pointer-events-none absolute inset-x-1.5 bottom-1 h-1.5 [mask-image:linear-gradient(to_right,transparent,black_30%,black_70%,transparent)] transition-colors"
-            style={{
-              backgroundImage:
-                "linear-gradient(to right, currentColor 1px, transparent 1px), linear-gradient(to right, currentColor 1px, transparent 1px)",
-              backgroundSize: `${px * major}px 100%, ${px}px 55%`,
-              backgroundRepeat: "repeat-x",
-            }}
-          />
-          <div
-            aria-hidden
-            className="bg-primary pointer-events-none absolute bottom-1 left-1/2 h-2.5 w-0.5 -translate-x-1/2 rounded-full"
-          />
+          {SLOTS.map((k) => {
+            const n = target ? null : neighbour(shown, k, step, max);
+            return (
+              <span
+                key={k}
+                ref={(el) => {
+                  slotsRef.current[k + REACH] = el;
+                }}
+                aria-hidden
+                style={slotStyle(k, row)}
+                className={cn(
+                  "pointer-events-none absolute inset-x-0 top-1/2 text-center text-base leading-none font-semibold tabular-nums",
+                  k === 0 && target && "text-muted-foreground font-normal",
+                )}
+              >
+                {k === 0 && target ? target : n === null ? "" : fmt(n)}
+              </span>
+            );
+          })}
         </div>
       </PopoverAnchor>
       <PopoverContent

@@ -7,8 +7,8 @@ with offline logging so a dead signal in the weights room never costs you a set.
 ## What it does
 
 - **Workout logger** — start freestyle or from a template day; log weight × reps
-  (or timed holds) per set — swipe a box right or left to dial it up or down
-  0.5 kg a notch, or tap it to pick from every value — mark warm-up and drop
+  (or timed holds) per set — swipe a box up or down to dial it 0.5 kg a notch,
+  like a scroll wheel, or tap it to pick from every value — mark warm-up and drop
   sets or flag a set taken to failure, superset and drop-set links, a built-in
   rest timer. Finished sessions are numbered in the order you trained them
   (`#41` in the corner), not titled per day.
