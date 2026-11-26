@@ -75,7 +75,7 @@ import {
   type PickerExercise,
 } from "@/components/workout/exercise-picker-dialog";
 import { getDefaultRest, restEvent } from "@/components/workout/rest-timer";
-import { WheelField } from "@/components/workout/wheel-field";
+import { ScrubField } from "@/components/workout/scrub-field";
 import type { ExercisePrev, PrevSet } from "@/lib/queries/history";
 
 type WE = FullWorkout["exercises"][number];
@@ -690,7 +690,8 @@ export function WorkoutLogger({
 
       {exercises.length > 0 && (
         <p className="text-muted-foreground px-1 text-xs">
-          Tap a set number to tag it — <b>W</b> warm-up (not counted) · <b>D</b> drop ·{" "}
+          Swipe a weight or reps box sideways to dial it, or tap it to pick. Tap a set
+          number to tag it — <b>W</b> warm-up (not counted) · <b>D</b> drop ·{" "}
           <b>{TO_FAILURE_MARK}</b> to failure.
         </p>
       )}
@@ -1150,8 +1151,8 @@ function ExerciseCard({
           {we.sets.length > 0 && (
             <div className="text-muted-foreground grid grid-cols-[2.5rem_1fr_1fr_1.5rem] items-center gap-2 px-1 text-xs font-medium">
               <span>Set</span>
-              <span className="ps-8">Weight ({unit.toLowerCase()})</span>
-              <span className="ps-8">{timed ? "Seconds" : "Reps"}</span>
+              <span className="text-center">Weight ({unit.toLowerCase()})</span>
+              <span className="text-center">{timed ? "Seconds" : "Reps"}</span>
               <span />
             </div>
           )}
@@ -1296,7 +1297,7 @@ function SetTypeField({
 
 /**
  * Memoised so editing one set doesn't reconcile the other ~50 rows (each of
- * which mounts a radix Select + two WheelFields). The callbacks change identity
+ * which mounts a radix Select + two dials). The callbacks change identity
  * every parent render but only ever call functional-updater setState / the
  * module-level outbox, so ignoring their identity in the comparison is safe.
  */
@@ -1375,7 +1376,7 @@ function SetRowImpl({
     timer.current = window.setTimeout(flush, 450);
   }
 
-  /** A single committed value (from the mobile picker) — save right away. */
+  /** A single committed value (the end of a swipe, or a pick) — save right away. */
   function commit(patch: Partial<SetEntry>) {
     onPatch(patch);
     onSave(patch);
@@ -1418,14 +1419,12 @@ function SetRowImpl({
           onSave(patch);
         }}
       />
-      <WheelField
+      <ScrubField
         kind="weight"
         value={set.weight}
         unit={unit}
         disabled={disabled}
-        onInput={(w) => change({ weight: w })}
         onPick={(w) => commit({ weight: w })}
-        onBlur={flush}
       />
       {timed ? (
         <TimedInput
@@ -1435,15 +1434,13 @@ function SetRowImpl({
           onFlush={flush}
         />
       ) : (
-        <WheelField
+        <ScrubField
           kind="reps"
           value={set.reps}
           unit={unit}
           disabled={disabled}
           placeholder={set.targetReps ?? defaultReps ?? ""}
-          onInput={(r) => change({ reps: r })}
           onPick={(r) => commit({ reps: r })}
-          onBlur={flush}
         />
       )}
       <Button
