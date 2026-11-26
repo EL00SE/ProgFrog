@@ -68,14 +68,14 @@ describe("ScrubField", () => {
     expect(screen.queryByRole("listbox")).toBeNull();
   });
 
-  it("swiping left dials up 0.5 kg a notch — saved once, at the end", () => {
+  it("swiping right dials up 0.5 kg a notch — saved once, at the end", () => {
     const { box, onPick } = setup();
     ptr(box, "pointerdown", 100, 0);
-    ptr(box, "pointermove", 90, 20); // past the slop: a swipe
-    ptr(box, "pointermove", 55, 200); // 45px = 5 notches
+    ptr(box, "pointermove", 110, 20); // past the slop: a swipe
+    ptr(box, "pointermove", 145, 200); // 45px = 5 notches
     expect(box).toHaveTextContent("62.5");
     expect(onPick).not.toHaveBeenCalled();
-    ptr(box, "pointerup", 55, 400); // held still, so no glide
+    ptr(box, "pointerup", 145, 400); // held still, so no glide
     expect(onPick).toHaveBeenCalledTimes(1);
     expect(onPick).toHaveBeenCalledWith(62.5);
     expect(screen.queryByRole("listbox")).toBeNull(); // a swipe isn't a tap
@@ -94,9 +94,9 @@ describe("ScrubField", () => {
     const { box, onPick } = setup({ value: 100 });
     const t0 = performance.now();
     ptr(box, "pointerdown", 200, t0);
-    ptr(box, "pointermove", 190, t0 + 2);
-    ptr(box, "pointermove", 110, t0 + 4); // ~40 px/ms — far past any real thumb
-    ptr(box, "pointerup", 110, t0 + 5);
+    ptr(box, "pointermove", 210, t0 + 2);
+    ptr(box, "pointermove", 290, t0 + 4); // ~40 px/ms — far past any real thumb
+    ptr(box, "pointerup", 290, t0 + 5);
     expect(onPick).not.toHaveBeenCalled(); // still gliding
     act(() => vi.advanceTimersByTime(3000));
     expect(onPick).toHaveBeenCalledTimes(1);
@@ -106,12 +106,12 @@ describe("ScrubField", () => {
     expect(landed).toBeLessThanOrEqual(120);
   });
 
-  it("swiping right dials down, and stops at 0", () => {
+  it("swiping left dials down, and stops at 0", () => {
     const { box, onPick } = setup({ value: 1 });
-    ptr(box, "pointerdown", 100, 0);
-    ptr(box, "pointermove", 110, 20);
-    ptr(box, "pointermove", 300, 300);
-    ptr(box, "pointerup", 300, 500);
+    ptr(box, "pointerdown", 300, 0);
+    ptr(box, "pointermove", 290, 20);
+    ptr(box, "pointermove", 100, 300);
+    ptr(box, "pointerup", 100, 500);
     expect(onPick).toHaveBeenCalledWith(0);
   });
 
@@ -142,9 +142,9 @@ describe("ScrubField", () => {
     const { box, onPick } = setup({ kind: "reps", value: 0, placeholder: "8-12" });
     expect(box).toHaveTextContent("8-12");
     ptr(box, "pointerdown", 100, 0);
-    ptr(box, "pointermove", 90, 20);
-    ptr(box, "pointermove", 52, 200); // 48px = 3 notches of 16px
-    ptr(box, "pointerup", 52, 400);
+    ptr(box, "pointermove", 110, 20);
+    ptr(box, "pointermove", 148, 200); // 48px = 3 notches of 16px
+    ptr(box, "pointerup", 148, 400);
     expect(onPick).toHaveBeenCalledWith(3);
   });
 

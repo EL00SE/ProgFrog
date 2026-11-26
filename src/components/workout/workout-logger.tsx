@@ -690,8 +690,8 @@ export function WorkoutLogger({
 
       {exercises.length > 0 && (
         <p className="text-muted-foreground px-1 text-xs">
-          Swipe a weight or reps box sideways to dial it, or tap it to pick. Tap a set
-          number to tag it — <b>W</b> warm-up (not counted) · <b>D</b> drop ·{" "}
+          Swipe a weight or reps box right to go up, left to go down, or tap it to pick.
+          Tap a set number to tag it — <b>W</b> warm-up (not counted) · <b>D</b> drop ·{" "}
           <b>{TO_FAILURE_MARK}</b> to failure.
         </p>
       )}
@@ -1149,40 +1149,46 @@ function ExerciseCard({
             />
           ) : null}
           {we.sets.length > 0 && (
-            <div className="text-muted-foreground grid grid-cols-[2.5rem_1fr_1fr_1.5rem] items-center gap-2 px-1 text-xs font-medium">
+            <div className="text-muted-foreground grid grid-cols-[2.5rem_1fr_1fr_1.5rem] items-center gap-x-4 px-1 text-xs font-medium">
               <span>Set</span>
               <span className="text-center">Weight ({unit.toLowerCase()})</span>
               <span className="text-center">{timed ? "Seconds" : "Reps"}</span>
               <span />
             </div>
           )}
-          {(() => {
-            // A warm-up ("W") and a drop ("D") show a letter, not a number, so
-            // they don't consume one — otherwise the next working set jumps from
-            // e.g. 3 to 5. A to-failure set is still a NORMAL working set, so it
-            // does keep its number (with a "↯" beside it).
-            let n = 0;
-            return we.sets.map((s) => {
-              const number = s.type === "NORMAL" ? (n += 1) : null;
-              return (
-                <SetRow
-                  key={s.id}
-                  set={s}
-                  number={number}
-                  unit={unit}
-                  defaultReps={we.targetReps}
-                  timed={timed}
-                  disabled={disabled}
-                  // Only a just-added set still has its local id — rows that
-                  // loaded with the page (or swapped to a real id) don't replay.
-                  enter={s.id.startsWith("local_s_")}
-                  onPatch={(patch) => onPatchSet(s.id, patch)}
-                  onSave={(patch) => onSaveSet(s.id, patch)}
-                  onDelete={() => onDeleteSet(s.id)}
-                />
-              );
-            });
-          })()}
+          {/* Rows sit further apart than the rest of the card, so a tap meant
+              for one box can't land on the next. */}
+          {we.sets.length > 0 && (
+            <div className="flex flex-col gap-2.5">
+              {(() => {
+                // A warm-up ("W") and a drop ("D") show a letter, not a number, so
+                // they don't consume one — otherwise the next working set jumps from
+                // e.g. 3 to 5. A to-failure set is still a NORMAL working set, so it
+                // does keep its number (with a "↯" beside it).
+                let n = 0;
+                return we.sets.map((s) => {
+                  const number = s.type === "NORMAL" ? (n += 1) : null;
+                  return (
+                    <SetRow
+                      key={s.id}
+                      set={s}
+                      number={number}
+                      unit={unit}
+                      defaultReps={we.targetReps}
+                      timed={timed}
+                      disabled={disabled}
+                      // Only a just-added set still has its local id — rows that
+                      // loaded with the page (or swapped to a real id) don't replay.
+                      enter={s.id.startsWith("local_s_")}
+                      onPatch={(patch) => onPatchSet(s.id, patch)}
+                      onSave={(patch) => onSaveSet(s.id, patch)}
+                      onDelete={() => onDeleteSet(s.id)}
+                    />
+                  );
+                });
+              })()}
+            </div>
+          )}
           <div className="mt-1 flex items-center gap-1">
             <Button
               variant="ghost"
@@ -1397,7 +1403,7 @@ function SetRowImpl({
   return (
     <div
       className={cn(
-        "grid grid-cols-[2.5rem_1fr_1fr_1.5rem] items-center gap-2",
+        "grid grid-cols-[2.5rem_1fr_1fr_1.5rem] items-center gap-x-4",
         enter && !leaving && enterRowCls,
         leaving && exitCls,
       )}

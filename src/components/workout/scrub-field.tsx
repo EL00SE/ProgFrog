@@ -68,8 +68,8 @@ type Gesture = {
  * finger like a dial, each notch ticks, and a flick glides on. Tap it for a
  * dropdown of every value, opened at the current one.
  *
- * The ruler follows the finger: drag left and higher numbers come in from the
- * right, so the value goes up. Up/down is left to the page, which scrolls as
+ * Like a slider, dragging right turns the value up and left turns it down; the
+ * ruler moves with the finger. Up/down is left to the page, which scrolls as
  * normal (`touch-action: pan-y`). The new value is saved once, when the
  * gesture ends — not on every notch.
  */
@@ -126,7 +126,7 @@ export function ScrubField({
     (u: number, animate = false) => {
       const el = rulerRef.current;
       if (!el) return;
-      const x = el.clientWidth / 2 - 0.5 - u * px;
+      const x = el.clientWidth / 2 - 0.5 + u * px;
       el.style.transition = animate
         ? "background-position 180ms cubic-bezier(0.2, 0, 0, 1)"
         : "none";
@@ -179,8 +179,8 @@ export function ScrubField({
 
   /** Dial to `dx` px from where the press began. Returns the value it lands on. */
   function scrubTo(gs: Gesture, dx: number) {
-    const v = stepFrom(gs.base, Math.round(-dx / px), step, max);
-    paint(Math.min(max / step, Math.max(0, gs.u0 - dx / px)));
+    const v = stepFrom(gs.base, Math.round(dx / px), step, max);
+    paint(Math.min(max / step, Math.max(0, gs.u0 + dx / px)));
     show(v, true);
     return v;
   }
@@ -193,8 +193,8 @@ export function ScrubField({
       dx += v * dt;
       v *= Math.pow(FRICTION, dt);
       const at = scrubTo(gs, dx);
-      // Finger-left (v < 0) dials up — so stop on hitting the end it's heading for.
-      const hitEnd = (at >= max && v < 0) || (at <= 0 && v > 0);
+      // Finger-right (v > 0) dials up — so stop on hitting the end it's heading for.
+      const hitEnd = (at >= max && v > 0) || (at <= 0 && v < 0);
       if (Math.abs(v) < 0.02 || hitEnd) settle();
       else glide.current = requestAnimationFrame(frame);
     };
