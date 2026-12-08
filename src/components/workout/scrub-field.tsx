@@ -21,22 +21,28 @@ import {
 } from "@/components/workout/scrub-math";
 
 /**
- * Finger travel per notch — and the gap between the numbers on the wheel, so
- * they roll 1:1 under the finger. Reps get a little more room.
+ * Finger travel per notch. Deliberately unhurried (the user found 14px too
+ * twitchy): 2.5 kg is a 90px swipe, and a flick covers more.
  */
-const ROW: Record<ScrubKind, number> = { weight: 14, reps: 16 };
-/** The wheel shows the value and this many neighbours above and below it. */
+const PX: Record<ScrubKind, number> = { weight: 18, reps: 20 };
+/**
+ * The gap between neighbouring numbers on the line — wider than a notch of
+ * finger travel, so they don't collide. The line moves with the finger, just
+ * a little faster.
+ */
+const GAP: Record<ScrubKind, number> = { weight: 37, reps: 26 };
+/** The line shows the value and this many neighbours either side. */
 const REACH = 2;
 const SLOTS = Array.from({ length: REACH * 2 + 1 }, (_, i) => i - REACH);
 /** Movement before a press counts as a swipe rather than a tap. */
 const SLOP = 6;
 /**
  * Momentum decay per ms once a flick is let go. A glide carries ~100× the
- * release speed in px — so the fastest flick (MAX_FLICK) runs ~18 notches
- * (9 kg); a normal one a handful. Bigger jumps are what the list is for.
+ * release speed in px — so the fastest flick (MAX_FLICK) runs ~11 notches
+ * (5.5 kg); a normal one a handful. Bigger jumps are what the list is for.
  */
 const FRICTION = 0.99;
-const MAX_FLICK = 2.5;
+const MAX_FLICK = 2;
 /** A release faster than this (px/ms) glides on; slower just settles. */
 const MIN_FLICK = 0.3;
 /** Arrow-key nudges save this long after the last one. */
@@ -57,14 +63,14 @@ const KEY_STEPS: Record<string, number> = {
 };
 
 /**
- * A number on the wheel `d` rows from the middle (negative is above): further
- * out it sits lower or higher, smaller and fainter, like a picker drum.
+ * A number on the line `d` places from the middle (negative is left, the
+ * smaller side): further out it's smaller and fainter, like a picker drum.
  */
-function slotStyle(d: number, row: number) {
+function slotStyle(d: number, gap: number) {
   const far = Math.min(Math.abs(d), 1.5);
   return {
-    transform: `translateY(calc(${d * row}px - 50%)) scale(${1 - 0.3 * far})`,
-    opacity: String(Math.max(0, 1 - 0.68 * Math.abs(d))),
+    transform: `translate(calc(${d * gap}px - 50%), -50%) scale(${1 - 0.4 * far})`,
+    opacity: String(Math.max(0, 1 - 0.65 * Math.abs(d))),
   };
 }
 
@@ -72,13 +78,13 @@ type Gesture = {
   id: number;
   x0: number;
   y0: number;
-  /** "sideways": a drag across the box — it doesn't dial, and isn't a tap. */
-  mode: "pending" | "scrub" | "sideways";
+  /** "scroll": an up / down drag — the page's, not ours, and not a tap. */
+  mode: "pending" | "scrub" | "scroll";
   /** The value when the press began, and how many notches it can go down / up. */
   base: number;
   lo: number;
   hi: number;
-  lastY: number;
+  lastX: number;
   lastT: number;
   /** Smoothed finger speed, px/ms. */
   v: number;
@@ -88,15 +94,15 @@ type Gesture = {
 };
 
 /**
- * The weight / reps box: a little scroll wheel. Swipe it up or down to roll
- * the number a notch at a time (0.5 kg, 1 lb or 1 rep) — the numbers either
- * side follow the finger, each notch ticks, and a flick glides on. Tap it for
- * a dropdown of every value, opened at the current one.
+ * The weight / reps box: a little number line, smallest on the left
+ * (82 · 82.5 · 83). Swipe it sideways to slide the line a notch at a time
+ * (0.5 kg, 1 lb or 1 rep) — swipe left and the bigger numbers come into the
+ * middle — each notch ticks, and a flick glides on. Tap it for a dropdown of
+ * every value, opened at the current one.
  *
- * Swipe up and the value goes up: bigger numbers wait below, as in the
- * dropdown. The box keeps every drag that starts on it (`touch-action:
- * none`), so the page scrolls from anywhere but the boxes. The new value is
- * saved once, when the gesture ends — not on every notch.
+ * Up / down is left to the page, which scrolls as normal (`touch-action:
+ * pan-y`). The new value is saved once, when the gesture ends — not on every
+ * notch.
  */
 export function ScrubField({
   kind,
@@ -117,7 +123,8 @@ export function ScrubField({
 }) {
   const step = stepFor(kind, unit);
   const max = maxFor(kind, unit);
-  const row = ROW[kind];
+  const px = PX[kind];
+  const gap = GAP[kind];
 
   const boxRef = React.useRef<HTMLDivElement>(null);
   const slotsRef = React.useRef<(HTMLSpanElement | null)[]>([]);
@@ -145,12 +152,12 @@ export function ScrubField({
   const keyTimer = React.useRef(0);
   const lastTick = React.useRef(0);
 
-  /** Roll the wheel `frac` of a notch past the shown value (positive = up). */
+  /** Slide the line `frac` of a notch past the shown value (positive = up, leftwards). */
   function paint(frac: number, animate = false) {
     SLOTS.forEach((k) => {
       const el = slotsRef.current[k + REACH];
       if (!el) return;
-      const s = slotStyle(k - frac, row);
+      const s = slotStyle(k - frac, gap);
       el.style.transition = animate ? `transform ${EASE}, opacity ${EASE}` : "none";
       el.style.transform = s.transform;
       el.style.opacity = s.opacity;
@@ -161,7 +168,7 @@ export function ScrubField({
     if (v === cur.current) return;
     cur.current = v;
     liveRef.current = v;
-    // Now, not next frame: the wheel's numbers and their positions move together.
+    // Now, not next frame: the line's numbers and their positions move together.
     flushSync(() => setLive(v));
     if (!haptics) return;
     const now = clock();
@@ -194,25 +201,25 @@ export function ScrubField({
   }
 
   /**
-   * Dial to `dy` px from where the press began (up is negative). Returns true
-   * once it's pinned at 0 or the top.
+   * Dial to `dx` px from where the press began — leftwards (negative) is up.
+   * Returns true once it's pinned at 0 or the top.
    */
-  function scrubTo(gs: Gesture, dy: number) {
-    const n = Math.min(gs.hi, Math.max(gs.lo, -dy / row));
+  function scrubTo(gs: Gesture, dx: number) {
+    const n = Math.min(gs.hi, Math.max(gs.lo, -dx / px));
     const k = Math.round(n);
     show(stepFrom(gs.base, k, step, max), true);
     paint(n - k);
     return n === gs.lo || n === gs.hi;
   }
 
-  function startGlide(gs: Gesture, dy: number, v: number) {
+  function startGlide(gs: Gesture, dx: number, v: number) {
     let last = clock();
     const frame = (now: number) => {
       const dt = Math.min(48, now - last);
       last = now;
-      dy += v * dt;
+      dx += v * dt;
       v *= Math.pow(FRICTION, dt);
-      const pinned = scrubTo(gs, dy);
+      const pinned = scrubTo(gs, dx);
       if (Math.abs(v) < 0.02 || pinned) settle();
       else glide.current = requestAnimationFrame(frame);
     };
@@ -235,7 +242,7 @@ export function ScrubField({
       base: from,
       lo,
       hi,
-      lastY: e.clientY,
+      lastX: e.clientX,
       lastT: e.timeStamp,
       v: 0,
       stoppedGlide: wasGliding,
@@ -249,7 +256,7 @@ export function ScrubField({
     const dx = e.clientX - gs.x0;
     const dy = e.clientY - gs.y0;
     if (gs.mode === "pending") {
-      if (Math.abs(dy) > SLOP && Math.abs(dy) >= Math.abs(dx)) {
+      if (Math.abs(dx) > SLOP && Math.abs(dx) >= Math.abs(dy)) {
         gs.mode = "scrub";
         try {
           e.currentTarget.setPointerCapture(e.pointerId);
@@ -258,8 +265,8 @@ export function ScrubField({
         }
         setScrubbing(true);
         setOpen(false);
-      } else if (Math.abs(dx) > SLOP) {
-        gs.mode = "sideways";
+      } else if (Math.abs(dy) > SLOP) {
+        gs.mode = "scroll"; // the page is scrolling — leave it be
         return;
       } else {
         return;
@@ -267,10 +274,10 @@ export function ScrubField({
     }
     if (gs.mode !== "scrub") return;
     const dt = e.timeStamp - gs.lastT;
-    if (dt > 0) gs.v = gs.v * 0.6 + ((e.clientY - gs.lastY) / dt) * 0.4;
-    gs.lastY = e.clientY;
+    if (dt > 0) gs.v = gs.v * 0.6 + ((e.clientX - gs.lastX) / dt) * 0.4;
+    gs.lastX = e.clientX;
     gs.lastT = e.timeStamp;
-    scrubTo(gs, dy);
+    scrubTo(gs, dx);
   }
 
   function onPointerUp(e: React.PointerEvent<HTMLDivElement>) {
@@ -280,7 +287,7 @@ export function ScrubField({
       // Held still before letting go: no flick, however fast it was moving.
       const v = e.timeStamp - gs.lastT > 80 ? 0 : gs.v;
       if (Math.abs(v) > MIN_FLICK) {
-        startGlide(gs, e.clientY - gs.y0, Math.max(-MAX_FLICK, Math.min(MAX_FLICK, v)));
+        startGlide(gs, e.clientX - gs.x0, Math.max(-MAX_FLICK, Math.min(MAX_FLICK, v)));
       } else {
         settle();
       }
@@ -340,7 +347,7 @@ export function ScrubField({
 
   const unitLabel = unit.toLowerCase();
   const empty = shown === 0;
-  // An empty set shows its target alone — no wheel numbers around it.
+  // An empty set shows its target alone — no numbers either side.
   const target = empty && placeholder ? placeholder : null;
   const listCenter = empty ? (targetStart(placeholder) ?? 0) : shown;
   const label = kind === "weight" ? `Weight (${unitLabel})` : "Reps";
@@ -375,7 +382,7 @@ export function ScrubField({
           onKeyDown={onKeyDown}
           onContextMenu={(e) => e.preventDefault()}
           className={cn(
-            "group/scrub border-input dark:bg-input/30 relative h-11 min-w-0 cursor-pointer touch-none overflow-hidden rounded-md border bg-transparent outline-none select-none [-webkit-touch-callout:none]",
+            "group/scrub border-input dark:bg-input/30 relative h-11 min-w-0 cursor-pointer touch-pan-y overflow-hidden rounded-md border bg-transparent outline-none select-none [-webkit-touch-callout:none]",
             "transition-[border-color,background-color,box-shadow] duration-150",
             "focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]",
             "data-pressed:bg-muted data-open:border-primary/60 data-scrubbing:border-primary/60 data-scrubbing:bg-primary/5",
@@ -391,9 +398,9 @@ export function ScrubField({
                   slotsRef.current[k + REACH] = el;
                 }}
                 aria-hidden
-                style={slotStyle(k, row)}
+                style={slotStyle(k, gap)}
                 className={cn(
-                  "pointer-events-none absolute inset-x-0 top-1/2 text-center text-base leading-none font-semibold tabular-nums",
+                  "pointer-events-none absolute top-1/2 left-1/2 text-base leading-none font-semibold whitespace-nowrap tabular-nums",
                   k === 0 && target && "text-muted-foreground font-normal",
                 )}
               >
